@@ -3,6 +3,11 @@
 COMEBin-LLMopt versions. Each entry lists changes relative to the previous version;
 1.0.0 lists the changes relative to COMEBin v1.1.0.
 
+## Unreleased
+
+### Fixed
+- **Containers with an arbitrary uid** (Galaxy, Kubernetes): torch stopped with `KeyError: getpwuid(): uid not found` because its default cache path calls `getpass.getuser()`. When the uid has no user name, COMEBin-LLMopt now sets `TORCHINDUCTOR_CACHE_DIR` to `$TMPDIR/torchinductor_uid<uid>`. A value you set is kept.
+
 ## 1.1.2 (2026-11-20)
 
 Same bins as 1.1.1 with BAM input. Fixes runs in BusyBox-based BioContainers (Galaxy); new: bedGraph coverage input and `-d mps`.

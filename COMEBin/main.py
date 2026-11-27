@@ -7,7 +7,9 @@ from pathlib import Path
 import numpy as np
 
 from comebin_version import __version__ as ver, based_on
-from train_CLmodel import train_CLmodel
+from torch_env import ensure_inductor_cache_dir
+ensure_inductor_cache_dir()  # before torch is imported
+from train_CLmodel import train_CLmodel  # noqa: E402
 from cluster import cluster
 from utils import DEFAULT_HMM_EVALUE, DEFAULT_RANDOM_SEED, configure_reproducibility
 from utils import NoMarkerSeedsError
