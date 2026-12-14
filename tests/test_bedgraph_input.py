@@ -68,5 +68,18 @@ def test_find_coverage_files_sorts_symlinks_by_link_name(tmp_path):
         (tmp_path / target).mkdir()
         (tmp_path / target / link).write_text('')
         (bams / link).symlink_to(tmp_path / target / link)
-    assert find_coverage_files(bams) == [
-        (tmp_path / 'z' / 's1.bam').resolve(), (tmp_path / 'a' / 's2.bam').resolve()]
+    assert find_coverage_files(bams) == [bams / 's1.bam', bams / 's2.bam']
+
+
+def test_find_coverage_files_uses_link_names(tmp_path):
+    # Galaxy-like staging: link names carry sample name and type, targets do not
+    data = tmp_path / 'data'
+    data.mkdir()
+    links = tmp_path / 'cov'
+    links.mkdir()
+    for link, target in [('sampleB.bedgraph', 'dataset_1.dat'), ('sampleA.bam', 'dataset_2.dat')]:
+        (data / target).write_text('')
+        (links / link).symlink_to(data / target)
+    files = find_coverage_files(links)
+    assert [p.name for p in files] == ['sampleA.bam', 'sampleB.bedgraph']
+    assert [is_bedgraph(p) for p in files] == [False, True]

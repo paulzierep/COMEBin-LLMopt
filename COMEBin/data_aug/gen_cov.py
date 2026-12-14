@@ -148,11 +148,15 @@ def is_bedgraph(path):
 
 
 def find_coverage_files(directory):
-    """One coverage input per sample: BAM files and/or bedGraph files, sorted by name."""
-    # sort before resolving: symlink targets (e.g. workflow manager work dirs) vary between runs
-    return [
-        path.resolve() for path in sorted(Path(directory).iterdir())
-        if path.is_file() and path.name.lower().endswith(COVERAGE_SUFFIXES)]
+    """One coverage input per sample: BAM files and/or bedGraph files, sorted by name.
+
+    Symlinks are kept, not resolved: their targets (e.g. workflow manager work dirs or
+    Galaxy datasets) vary between runs and may have other names, while the order, the
+    sample names in bam_ids.txt and the file type must follow the names in the directory.
+    """
+    return sorted(
+        path for path in Path(directory).iterdir()
+        if path.is_file() and path.name.lower().endswith(COVERAGE_SUFFIXES))
 
 
 def _summarize_groups(lines, path, context, sample_mean, sample_var, seen):
