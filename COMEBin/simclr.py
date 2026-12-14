@@ -15,6 +15,11 @@ from utils import _process_memory_status, save_config_file, save_checkpoint
 import numpy as np
 
 
+def parse_snapshot_epochs(text):
+    """'120,160' -> {120, 160}; empty or blank -> empty set."""
+    return {int(x) for x in text.replace(' ', '').split(',') if x}
+
+
 class SimCLR(object):
 
     def __init__(self, *args, **kwargs):
@@ -107,6 +112,31 @@ class SimCLR(object):
             top1 = (rank < 1).float().mean() * 100
             top5 = (rank < 5).float().mean() * 100
         return loss, top1.reshape(1), top5.reshape(1)
+
+    def _save_snapshot(self, data, kmer_len, epoch):
+        """Write the combined embeddings of all contigs at this epoch (experimental, issue #64).
+
+        Inference runs in eval mode and draws no random numbers, so training continues exactly as
+        it would without snapshots; the model goes back to train mode afterwards.
+        """
+        out_dir = Path(self.args.output_path) / 'snapshots'
+        out_dir.mkdir(exist_ok=True)
+        n_contigs = len(data[0])
+        emb = np.empty((n_contigs, self.args.out_dim), dtype='<f4')
+        try:
+            with torch.no_grad():
+                self.model.eval()
+                for start in range(0, n_contigs, 1024):
+                    end = min(start + 1024, n_contigs)
+                    outputs = self.model(data[0][start:end, -kmer_len:].to(self.args.device),
+                                         data[0][start:end, :-kmer_len].to(self.args.device))
+                    emb[start:end] = outputs[0].detach().to('cpu').numpy()
+        finally:
+            self.model.train()
+        tmp = out_dir / f'.embeddings_e{epoch:04d}.{os.getpid()}.tmp.npy'
+        np.save(tmp, emb)
+        tmp.rename(out_dir / f'embeddings_e{epoch:04d}.npy')
+        self.logger.info('Saved embedding snapshot after epoch %d.', epoch)
 
     def _publish_embeddings(self, data, namelist, contig_lengths, kmer_len):
         output_path = Path(self.args.output_path)
@@ -205,6 +235,9 @@ class SimCLR(object):
         self.logger.info("NN training: enter combined-model loop and request the first DataLoader batch.")
         kmer_len = 136
         logging.info('kmer_len:\t' + str(kmer_len) + '\n')
+        snapshot_epochs = parse_snapshot_epochs(os.environ.get('COMEBIN_SNAPSHOT_EPOCHS', ''))
+        if snapshot_epochs:
+            self.logger.info('Experimental: save embedding snapshots after epochs %s.', sorted(snapshot_epochs))
 
         for epoch_counter in range(self.args.epochs):
             epoch_start = time.monotonic()
@@ -254,6 +287,9 @@ class SimCLR(object):
                 if epoch_counter >= 10:
                     self.scheduler.step()
             logging.debug(f"Epoch: {epoch_counter}\tLoss: {loss}\tTop1 accuracy: {top1[0]}")
+
+            if epoch_counter + 1 in snapshot_epochs:
+                self._save_snapshot(data, kmer_len, epoch_counter + 1)
 
             if self.args.earlystop:
                 if epoch_counter >= 10 and top1[0] > 99.0:

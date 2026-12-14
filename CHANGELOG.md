@@ -5,6 +5,9 @@ COMEBin-LLMopt versions. Each entry lists changes relative to the previous versi
 
 ## Unreleased
 
+### Experimental
+- `COMEBIN_SNAPSHOT_EPOCHS=120,160` (environment variable) saves the embeddings after those epochs to `comebin_res/snapshots/embeddings_e<N>.npy`, for tests of pooled candidate bins. Training and the final embeddings are unchanged.
+
 ### Fixed
 - **Containers with an arbitrary uid** (Galaxy, Kubernetes): torch stopped with `KeyError: getpwuid(): uid not found` because its default cache path calls `getpass.getuser()`. When the uid has no user name, COMEBin-LLMopt now sets `TORCHINDUCTOR_CACHE_DIR` to `$TMPDIR/torchinductor_uid<uid>`. A value you set is kept.
 
