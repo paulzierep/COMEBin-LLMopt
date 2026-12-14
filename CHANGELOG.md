@@ -3,6 +3,14 @@
 COMEBin-LLMopt versions. Each entry lists changes relative to the previous version;
 1.0.0 lists the changes relative to COMEBin v1.1.0.
 
+## 1.1.3 (2026-12-14)
+
+Same bins as 1.1.2 with regular (non-symlinked) input files. Fixes the sample order, sample names and file type for symlinked coverage files (Nextflow, Galaxy).
+
+### Fixed
+- **Stable sample order with symlinked inputs:** the coverage files in `-p` were sorted by their resolved symlink targets. Nextflow work directories change between runs, so the sample order, and with it the bins, changed even with a fixed seed (`-s`). Files are now sorted by their names in `-p` (PR #2 by @dialvarezs, found while adding COMEBin-LLMopt to nf-core/mag).
+- **Symlink names are kept:** sample names in `bam_ids.txt` and the BAM/bedGraph decision now use the file names in `-p`, not the names of the symlink targets (e.g. Galaxy's `dataset_*.dat`, where a symlinked bedGraph was read as a BAM).
+
 ## 1.1.2 (2026-11-20)
 
 Same bins as 1.1.1 with BAM input. Fixes runs in BusyBox-based BioContainers (Galaxy); new: bedGraph coverage input and `-d mps`.
