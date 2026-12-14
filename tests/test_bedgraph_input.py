@@ -58,3 +58,15 @@ def test_find_coverage_files(tmp_path):
     for name in ['b.bam', 'a.bedgraph', 'c.bg.gz', 'notes.txt', 'b.bam.bai']:
         (tmp_path / name).write_text('')
     assert [p.name for p in find_coverage_files(tmp_path)] == ['a.bedgraph', 'b.bam', 'c.bg.gz']
+
+
+def test_find_coverage_files_sorts_symlinks_by_link_name(tmp_path):
+    # targets sort in the opposite order of the links, as with Nextflow work dirs
+    bams = tmp_path / 'bams'
+    bams.mkdir()
+    for link, target in [('s1.bam', 'z'), ('s2.bam', 'a')]:
+        (tmp_path / target).mkdir()
+        (tmp_path / target / link).write_text('')
+        (bams / link).symlink_to(tmp_path / target / link)
+    assert find_coverage_files(bams) == [
+        (tmp_path / 'z' / 's1.bam').resolve(), (tmp_path / 'a' / 's2.bam').resolve()]

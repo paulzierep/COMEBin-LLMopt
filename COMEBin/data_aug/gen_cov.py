@@ -149,9 +149,10 @@ def is_bedgraph(path):
 
 def find_coverage_files(directory):
     """One coverage input per sample: BAM files and/or bedGraph files, sorted by name."""
-    return sorted(
-        path.resolve() for path in Path(directory).iterdir()
-        if path.is_file() and path.name.lower().endswith(COVERAGE_SUFFIXES))
+    # sort before resolving: symlink targets (e.g. workflow manager work dirs) vary between runs
+    return [
+        path.resolve() for path in sorted(Path(directory).iterdir())
+        if path.is_file() and path.name.lower().endswith(COVERAGE_SUFFIXES)]
 
 
 def _summarize_groups(lines, path, context, sample_mean, sample_var, seen):
