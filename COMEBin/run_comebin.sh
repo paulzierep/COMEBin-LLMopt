@@ -220,6 +220,7 @@ if [ -n "${strict_reproducibility}" ]; then
     export ATEN_CPU_CAPABILITY=avx2
     echo "Strict reproducibility: MKL_CBWR=COMPATIBLE, ATEN_CPU_CAPABILITY=avx2"
     blas_info=$(python -c 'import torch, re; m = re.search(r"BLAS_INFO=(\w+)", torch.__config__.show()); print(m.group(1) if m else "unknown")' 2>/dev/null)
+    [ "${blas_info}" = "open" ] && blas_info=OpenBLAS  # torch's BLAS_INFO name for OpenBLAS
     if [ "${blas_info}" != "mkl" ]; then
         echo "WARNING: --strict-reproducibility needs an MKL build of PyTorch, but this one uses BLAS '${blas_info:-unknown}'." >&2
         echo "WARNING: bins may still differ between CPU types. Install e.g. 'pytorch=*=cpu_mkl*' (x86-64 only)." >&2

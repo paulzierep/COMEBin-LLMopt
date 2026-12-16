@@ -146,8 +146,8 @@ def test_strict_reproducibility_is_announced():
 def test_strict_reproducibility_warns_without_mkl(tmp_path):
     fake = tmp_path / 'bin'
     fake.mkdir()
-    (fake / 'python').write_text('#!/bin/sh\necho openblas\n')
+    (fake / 'python').write_text('#!/bin/sh\necho open\n')
     (fake / 'python').chmod(0o755)
     out = _run(['--strict-reproducibility', '-d', 'cpu'], path_first=fake)
-    assert "uses BLAS 'openblas'" in out.stderr
+    assert "uses BLAS 'OpenBLAS'" in out.stderr
     assert 'without a seed' in out.stderr
