@@ -43,6 +43,13 @@ help_message () {
 	echo "  -D STR          CheckM2 DIAMOND database for -S checkm2 (default=CheckM2's configured database)"
 	echo "  -T STR          directory for temporary files of CheckM, CheckM2, HMMER and Python (default=\$TMPDIR, else /tmp)"
 	echo "  -X              split final bins whose marker genes show >= 5% contamination (default=off; -x turns it off)"
+	echo "  --merge-bins    after the CheckM2 selection, merge bins that look like parts of one genome: close"
+	echo "                  embeddings, same coverage, CheckM2 completeness of the union >= 5 points higher and"
+	echo "                  contamination <= 1 point higher (default=off; needs -S checkm2 or auto)"
+	echo "  --strict-reproducibility"
+	echo "                  same bins on any x86-64 CPU (AMD and Intel) for the same seed (-s): sets MKL_CBWR=COMPATIBLE"
+	echo "                  and ATEN_CPU_CAPABILITY=avx2. Needs an MKL build of PyTorch; training takes 2-3x as long"
+	echo "                  (default=off: same bins on the same machine, but they may differ between CPU types)"
 	echo "";}
 
 stage_start=${SECONDS}
@@ -96,6 +103,21 @@ print(path)' "$1" "$2"
 }
 
 split_bins=
+merge_bins=
+strict_reproducibility=
+# Long options (getopts only knows single letters).
+short_args=()
+for arg in "$@"; do
+  case "${arg}" in
+    --merge-bins) merge_bins=1 ;;
+    --strict-reproducibility) strict_reproducibility=1 ;;
+    --help) help_message; exit 0 ;;
+    --version) echo "COMEBin-LLMopt version: $VERSION (based on $BASED_ON)"; exit 0 ;;
+    --*) echo "Unknown option: ${arg}" >&2; exit 1 ;;
+    *) short_args+=("${arg}") ;;
+  esac
+done
+set -- "${short_args[@]}"
 while getopts hVXxa:o:p:n:t:w:m:d:s:E:l:e:c:b:r:L:S:D:O:C:T: OPT; do
  case ${OPT} in
   h) help_message
@@ -182,6 +204,32 @@ if [ -n "${split_bins:-}" ]; then
 fi
 if [ -n "${checkm2_db:-}" ]; then
     selection_options+=(--checkm2_db "${checkm2_db}")
+fi
+if [ -n "${merge_bins}" ]; then
+    if [ "${final_selection}" = "partition" ]; then
+        echo "--merge-bins needs the CheckM2 selection (-S checkm2 or auto), not -S partition." >&2
+        exit 1
+    fi
+    selection_options+=(--merge_bins)
+    echo "Bin merging after the CheckM2 selection: on"
+fi
+if [ -n "${strict_reproducibility}" ]; then
+    # MKL's vendor-independent code path and AVX2 ATen kernels on every x86-64 CPU (issue #61 of the
+    # benchmark): bit-identical embeddings on AMD Zen 2-5 and Intel Xeon. No effect on other BLAS builds.
+    export MKL_CBWR=COMPATIBLE
+    export ATEN_CPU_CAPABILITY=avx2
+    echo "Strict reproducibility: MKL_CBWR=COMPATIBLE, ATEN_CPU_CAPABILITY=avx2"
+    blas_info=$(python -c 'import torch, re; m = re.search(r"BLAS_INFO=(\w+)", torch.__config__.show()); print(m.group(1) if m else "unknown")' 2>/dev/null)
+    if [ "${blas_info}" != "mkl" ]; then
+        echo "WARNING: --strict-reproducibility needs an MKL build of PyTorch, but this one uses BLAS '${blas_info:-unknown}'." >&2
+        echo "WARNING: bins may still differ between CPU types. Install e.g. 'pytorch=*=cpu_mkl*' (x86-64 only)." >&2
+    fi
+    if [[ "${device}" == cuda* || "${device}" == mps ]]; then
+        echo "WARNING: --strict-reproducibility covers CPU training only; with -d ${device} bins may differ between GPU types." >&2
+    fi
+    if [ -z "${random_seed}" ]; then
+        echo "WARNING: --strict-reproducibility without a seed (-s): runs are not repeatable." >&2
+    fi
 fi
 if [ -n "${random_seed}" ]; then
     export PYTHONHASHSEED="${random_seed}"

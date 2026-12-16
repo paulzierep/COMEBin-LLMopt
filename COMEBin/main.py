@@ -254,6 +254,10 @@ def arguments():
     get_result_subparsers.add_argument('--split_bins', action='store_true',
                                        help="split final bins whose marker genes show >= 5%% contamination "
                                             "(k-means on their embeddings).")
+    get_result_subparsers.add_argument('--merge_bins', action='store_true',
+                                       help="checkm2 selection: afterwards merge bins that look like parts of one genome "
+                                            "(close embeddings, same coverage, CheckM2 completeness of the union >= 5 "
+                                            "points higher, contamination <= 1 point higher).")
     get_result_subparsers.add_argument('--selection_weight', default=4.0, type=float,
                                        help="checkm2 selection score: completeness - weight * contamination (default 4).")
     get_result_subparsers.add_argument('--checkm2_db', type=str, help="CheckM2 DIAMOND database (default: CheckM2 setting).")

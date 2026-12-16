@@ -64,6 +64,8 @@ BATS medium: 14 instead of 39 min; 32 threads).
 - `-T DIR`: directory for temporary files of CheckM, CheckM2, HMMER and Python (default `$TMPDIR`, else `/tmp`). Use it on cluster nodes with a small `/tmp`; CheckM's `hmmfetch` otherwise fails with "No space left on device" on large assemblies.
 - `-S checkm2` and `-D PATH`: choose the final bins across all Leiden partitions with CheckM2 (see below).
 - `-X`: split final bins whose marker genes show contamination (opt-in, since 1.1.0). Since 1.1.0, `-S auto` is the default selection.
+- `--merge-bins` (opt-in, unreleased): after the CheckM2 selection, merge bins that look like parts of one genome (see below).
+- `--strict-reproducibility` (opt-in, unreleased): the same bins on any x86-64 CPU, AMD or Intel, for the same seed (see below).
 - If `-l` (temperature) is not given, it is chosen from the N50: 0.1 above 10 kb (0.07 up to 1.0.2), otherwise 0.15.
 
 **Robustness**
@@ -100,6 +102,13 @@ On CAMI II human, the CheckM2 selection recovers 24–26 gold-standard genomes a
 < 5 % contamination instead of 20–21, for 36 instead of 32 min. Adding `-X` gives 26–27, but it also
 cuts low-quality bins into several small ones, so 94–98 % of the sequence is assigned instead of 99 %
 and the bp-weighted AMBER F1 can drop (0.728 → 0.671 with seed 7). That is why it stays opt-in.
+
+**Bin merging** (`--merge-bins`, opt-in, unreleased): after the CheckM2 selection, a bin picked by the
+selection and one of its 5 nearest final bins (cosine of length-weighted embedding centroids ≥ 0.8, median
+|log2 coverage ratio| over samples ≤ 0.3) are merged when CheckM2 scores the union at least 5 points more
+complete than the better part and at most 1 point more contaminated than the worse part. On CAMI II human
+it joins two genomes split about 75 % + 25 % (+1–2 genomes at > 90 % / < 5 % over seeds 42, 7, 13); on a
+second gold-standard dataset it changed nothing at that level, so it stays opt-in. It adds seconds.
 
 **Temperature 0.1** (default since 1.1.0): the contrastive-loss temperature chosen automatically for
 assemblies with an N50 above 10 kb is now 0.1 instead of 0.07. Together with `-S auto`, CAMI II human gives
@@ -164,6 +173,13 @@ comebin-llmopt -a contigs.fasta -p bam_dir/ -o out/ -t 32 -d cpu -s 42
 Add `-S checkm2 -D /path/to/uniref100.KO.1.dmnd` for the CheckM2 bin selection (see above); since 1.1.0 it is used
 automatically when CheckM2 is installed (`-D` sets its database, `-S partition` turns it off). Add `-X` to split contaminated bins.
 Use `-d cuda` to train on an NVIDIA GPU, or `-d mps` on Apple silicon (untested: no Mac in our benchmarks; mixed precision is CUDA-only). `comebin-llmopt -h` lists all options. Results:
+
+**Reproducibility.** With `-s`, a run repeated on the same machine gives the same bins. On another CPU
+type, floating-point results can differ in the last digits and grow during training, so the bins can
+differ within seed noise. `--strict-reproducibility` sets `MKL_CBWR=COMPATIBLE` and
+`ATEN_CPU_CAPABILITY=avx2`: with an MKL build of PyTorch (`pytorch=*=cpu_mkl*`, x86-64 only) the bins were
+then bit-identical on AMD EPYC Zen 2, 3, 4 and 5 and on Intel Xeon. Training takes 2–3× as long. Without
+an MKL build the option has no effect and prints a warning; GPU training (`-d cuda`) is not covered.
 
 - `out/comebin_res/comebin_res_bins/`: one FASTA file per bin. Bins under 200 kb are not reported.
 - `out/comebin_res/comebin_res.tsv`: contig ID and bin.

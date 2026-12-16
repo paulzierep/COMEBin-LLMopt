@@ -299,6 +299,29 @@ def checkm2_python(explicit=None):
     return None
 
 
+def _merge_inputs(logger, args, contig_ids, work):
+    """checkm2_select.py --merge options: embeddings and mean coverage in contig_ids order.
+    Returns [] (merge skipped, with a warning) when either is missing."""
+    embeddings = _result_axis_embeddings(args, len(contig_ids))
+    data_path = Path(args.output_path).parent / 'data_augmentation'
+    if embeddings is None or not (data_path / 'coverage_mean.npy').is_file():
+        logger.warning('Bin merging needs the canonical embeddings and %s; skipped.',
+                       data_path / 'coverage_mean.npy')
+        return []
+    cov_ids = [line.strip() for line in open(data_path / 'contig_ids.txt')]
+    row = {c: i for i, c in enumerate(cov_ids)}
+    missing = [c for c in contig_ids if c not in row]
+    if missing:
+        logger.warning('Bin merging: %d contigs have no coverage (e.g. %s); skipped.', len(missing), missing[0])
+        return []
+    coverage = np.load(data_path / 'coverage_mean.npy', mmap_mode='r')[:, 0, :]  # samples x contigs, view 0
+    coverage = np.ascontiguousarray(coverage[:, [row[c] for c in contig_ids]].T, dtype=np.float32)
+    np.save(work / 'merge_embeddings.npy', np.asarray(embeddings, dtype=np.float32))
+    np.save(work / 'merge_coverage.npy', coverage)
+    return ['--merge', '--merge_emb', str(work / 'merge_embeddings.npy'),
+            '--merge_cov', str(work / 'merge_coverage.npy')]
+
+
 def checkm2_bin_selection(logger, args, result_dir, result_names, contig_ids, base_name, num_threads):
     """Run checkm2_select.py; returns per-contig labels, or None to keep the base partition."""
     required = getattr(args, 'final_selection', 'partition') == 'checkm2'
@@ -322,6 +345,8 @@ def checkm2_bin_selection(logger, args, result_dir, result_names, contig_ids, ba
                     '--threads', str(num_threads), '--weight', str(args.selection_weight)]
     if getattr(args, 'checkm2_db', None):
         cmd += ['--db', str(args.checkm2_db)]
+    if getattr(args, 'merge_bins', False):
+        cmd += _merge_inputs(logger, args, contig_ids, work)
     logger.info('CheckM2 bin selection: %s', ' '.join(cmd))
     with open(work / 'checkm2_select.log', 'w') as log:
         status = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT).returncode
@@ -382,6 +407,8 @@ def run_get_final_result(logger, args, seed_num: int, num_threads: int = 40,
             if selected is not None:
                 best_labels = selected
                 used = f'CheckM2 bin selection across {len(result_names)} partitions'
+                if getattr(args, 'merge_bins', False):
+                    used += ', with bin merging'
                 logger.info('Final bins:\tCheckM2 bin selection across %d partitions (base partition %s).',
                             len(result_names), best_method)
             else:

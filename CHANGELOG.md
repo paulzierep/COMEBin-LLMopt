@@ -5,6 +5,11 @@ COMEBin-LLMopt versions. Each entry lists changes relative to the previous versi
 
 ## Unreleased
 
+### New (opt-in; default behaviour unchanged)
+- **`--strict-reproducibility`**: the same bins on any x86-64 CPU for the same seed. Sets `MKL_CBWR=COMPATIBLE` and `ATEN_CPU_CAPABILITY=avx2` before PyTorch starts. With an MKL build of PyTorch, embeddings and bins were bit-identical on AMD EPYC Zen 2/3/4/5 and two Intel Xeon models; without the option, MKL builds agree across AMD generations but differ on Intel, and OpenBLAS builds differ between CPU generations. Training takes 2–3× as long. Warns when PyTorch is not an MKL build (then the option has no effect), when no seed is set, and with GPU training.
+- **`--merge-bins`**: after the CheckM2 selection, merge a selected bin with a near final bin (cosine of embedding centroids ≥ 0.8, median |log2 coverage ratio| ≤ 0.3) when CheckM2 scores the union ≥ 5 points more complete and ≤ 1 point more contaminated. CAMI II human: +1–2 genomes at > 90 % / < 5 % (seeds 42, 7, 13); no change at that level on a second gold-standard dataset, so it stays opt-in. Needs `-S checkm2` or `auto`.
+- Long options `--help` and `--version`.
+
 ### Experimental
 - `COMEBIN_SNAPSHOT_EPOCHS=120,160` (environment variable) saves the embeddings after those epochs to `comebin_res/snapshots/embeddings_e<N>.npy`, for tests of pooled candidate bins. Training and the final embeddings are unchanged.
 

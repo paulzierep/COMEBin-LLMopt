@@ -13,11 +13,15 @@ marker-gene score. This module instead picks bins across all partitions:
    completeness >= --min_comp.
 4. Fill: contigs not yet used keep their bin from the base partition (the one COMEBin's marker
    score picked), so bins CheckM2 cannot score (viruses, plasmids) are kept.
+5. Optional (--merge, off by default): join final bins that look like parts of one genome
+   (close embeddings, same coverage, CheckM2 completeness of the union clearly higher and
+   contamination not); see merge_bins.
 
 Runs in a Python environment with CheckM2 installed; COMEBin calls it as a subprocess.
 
 usage: checkm2_select.py --contigs F --ids IDS.txt --results LIST.txt --base BASE.labels.npy
                          --out OUT.labels.npy --cache DIR [--threads N] [--weight 4] [--db PATH]
+                         [--merge --merge_emb EMB.npy --merge_cov COV.npy]
 Writes OUT.labels.npy: one int32 label per contig in IDS order. Contigs left unbinned get
 labels of their own, so the usual minimum-bin-size filter decides about them.
 """
@@ -108,6 +112,86 @@ def final_labels(contig_ids, chosen, used, base_labels):
     _, remap = np.unique(base[free], return_inverse=True)
     labels[free] = offset + remap
     return labels
+
+
+def merge_bins(bins, chosen, quality_many, emb, cov, lengths, k=5, min_sim=0.8, max_cov_log2=0.3,
+               min_gain=5.0, max_cont=1.0):
+    """Gated merge of final bins that look like parts of one genome (opt-in, --merge).
+
+    bins: list of lists of row indices (final bins); chosen: per bin, True if the greedy picked it;
+    quality_many: function(list of lists) -> list of (completeness, contamination);
+    emb: rows x dim embeddings (any scale), cov: rows x samples mean coverage, lengths: per-row bp.
+    A pair is tested when one part was picked by the greedy, it is among the other's k nearest bins by
+    cosine of length-weighted embedding centroids, the cosine is >= min_sim and the median over samples
+    of |log2 coverage ratio| is <= max_cov_log2. It merges when CheckM2 completeness of the union rises
+    by >= min_gain over the better part and contamination by <= max_cont over the worse part. Largest
+    gain first, then all pairs are tested again, until none qualifies.
+    Returns the merged bins and a list of (quality_i, quality_j, quality_union, cosine, cov_log2).
+    """
+    emb = np.asarray(emb, dtype=np.float64)
+    emb = emb / np.maximum(np.linalg.norm(emb, axis=1, keepdims=True), 1e-12)
+    cov = np.asarray(cov, dtype=np.float64)
+    lengths = np.asarray(lengths, dtype=np.float64)
+    bins = [list(b) for b in bins]
+    chosen = list(chosen)
+    quality = list(quality_many(bins))
+
+    def centroid(b):
+        v = (emb[b] * lengths[b, None]).sum(0)
+        return v / max(np.linalg.norm(v), 1e-12)
+
+    def mean_cov(b):
+        return (cov[b] * lengths[b, None]).sum(0) / lengths[b].sum()
+
+    merges = []
+    while len(bins) > 1:
+        cen = np.array([centroid(b) for b in bins])
+        mc = np.array([mean_cov(b) for b in bins])
+        sim = cen @ cen.T
+        np.fill_diagonal(sim, -np.inf)
+        pairs = {}
+        for i in range(len(bins)):
+            for j in np.argsort(-sim[i], kind='stable')[:k]:
+                j = int(j)
+                if sim[i, j] < min_sim or not (chosen[i] or chosen[j]):
+                    continue
+                lr = float(np.median(np.abs(np.log2((mc[i] + 1e-3) / (mc[j] + 1e-3)))))
+                if lr <= max_cov_log2:
+                    pairs[(min(i, j), max(i, j))] = (float(sim[i, j]), lr)
+        if not pairs:
+            break
+        keys = sorted(pairs)
+        best = None
+        for (i, j), (comp, cont) in zip(keys, quality_many([bins[i] + bins[j] for i, j in keys])):
+            (ci, ki), (cj, kj) = quality[i], quality[j]
+            gain = comp - max(ci, cj)
+            if gain >= min_gain and cont - max(ki, kj) <= max_cont and (best is None or gain > best[0]):
+                best = (gain, i, j, comp, cont)
+        if best is None:
+            break
+        _, i, j, comp, cont = best
+        merges.append((quality[i], quality[j], (comp, cont)) + pairs[(i, j)])
+        bins[i] += bins[j]
+        quality[i] = (comp, cont)
+        chosen[i] = True
+        del bins[j], quality[j], chosen[j]
+    return bins, merges
+
+
+def merge_final_labels(labels, n_chosen, row_lengths, min_bin_bp, quality_many, emb, cov, **gate):
+    """Apply merge_bins to the final labels (bins >= min_bin_bp take part; labels < n_chosen are the
+    greedy's bins). Merged bins take the smaller label. Returns new labels and the merges."""
+    labels = np.asarray(labels).copy()
+    row_lengths = np.asarray(row_lengths)
+    groups = defaultdict(list)
+    for r, lab in enumerate(labels):
+        groups[int(lab)].append(r)
+    keys = [lab for lab in sorted(groups) if row_lengths[groups[lab]].sum() >= min_bin_bp]
+    bins, merges = merge_bins([groups[lab] for lab in keys], [lab < n_chosen for lab in keys], quality_many,
+                              emb, cov, row_lengths, **gate)
+    for b in bins:
+        labels[b] = labels[b].min()
+    return labels, merges
 
 
 class Annotation:
@@ -252,7 +336,18 @@ def main():
     p.add_argument('--min_bin_bp', type=int, default=200000)
     p.add_argument('--min_comp', type=float, default=50.0)
     p.add_argument('--db', help='CheckM2 DIAMOND database (default: CheckM2 configuration)')
+    p.add_argument('--merge', action='store_true',
+                   help='after the selection, merge bins that look like parts of one genome (gated, see merge_bins)')
+    p.add_argument('--merge_emb', help='--merge: embeddings.npy, one row per contig in IDS order')
+    p.add_argument('--merge_cov', help='--merge: mean coverage .npy, contigs x samples in IDS order')
+    p.add_argument('--merge_k', type=int, default=5)
+    p.add_argument('--merge_min_sim', type=float, default=0.8)
+    p.add_argument('--merge_max_cov_log2', type=float, default=0.3)
+    p.add_argument('--merge_min_gain', type=float, default=5.0)
+    p.add_argument('--merge_max_cont', type=float, default=1.0)
     a = p.parse_args()
+    if a.merge and not (a.merge_emb and a.merge_cov):
+        p.error('--merge needs --merge_emb and --merge_cov')
     # prodigal and diamond come with CheckM2: use the tools of this interpreter's environment first.
     os.environ['PATH'] = os.path.dirname(sys.executable) + os.pathsep + os.environ.get('PATH', '')
     logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(message)s')
@@ -283,6 +378,19 @@ def main():
     log.info('Candidate bins (distinct, >= %d bp): %d.', a.min_bin_bp, len(bins))
     chosen, used = greedy_select(bins, lengths, scorer, a.weight, a.min_bin_bp, a.min_comp)
     labels = final_labels(ids, chosen, used, np.load(a.base))
+    if a.merge:
+        emb, cov = np.load(a.merge_emb), np.load(a.merge_cov)
+        if emb.shape[0] != len(ids) or cov.shape[0] != len(ids):
+            sys.exit(f'--merge: {emb.shape[0]} embedding and {cov.shape[0]} coverage rows for {len(ids)} contigs')
+        labels, merges = merge_final_labels(
+            labels, len(chosen), [lengths[c] for c in ids], a.min_bin_bp,
+            lambda bins: scorer([[ids[r] for r in b] for b in bins]), emb, cov,
+            k=a.merge_k, min_sim=a.merge_min_sim, max_cov_log2=a.merge_max_cov_log2,
+            min_gain=a.merge_min_gain, max_cont=a.merge_max_cont)
+        for qi, qj, qu, sim, lr in merges:
+            log.info('Merged bins %.1f/%.1f + %.1f/%.1f -> %.1f/%.1f (completeness/contamination; '
+                     'cosine %.3f, coverage |log2| %.2f).', *qi, *qj, *qu, sim, lr)
+        log.info('Merge step: %d merges.', len(merges))
     tmp = Path(a.out).with_suffix('.tmp.npy')
     np.save(tmp, labels.astype(np.uint32))
     tmp.rename(a.out)
