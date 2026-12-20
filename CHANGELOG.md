@@ -14,6 +14,7 @@ COMEBin-LLMopt versions. Each entry lists changes relative to the previous versi
 - `COMEBIN_SNAPSHOT_EPOCHS=120,160` (environment variable) saves the embeddings after those epochs to `comebin_res/snapshots/embeddings_e<N>.npy`, for tests of pooled candidate bins. Training and the final embeddings are unchanged.
 
 ### Fixed
+- **CheckM2 bin selection ran out of memory on large assemblies:** the per-contig KO counts were a dense float32 matrix of contigs with proteins × 19,999 KOs, about 80 GB per million contigs, and a killed job left `-S auto` no chance to fall back. They are now a sparse matrix. Same bins: identical labels on an assembly with 0.98 million contigs with proteins; peak memory 3.1 GB with a cached annotation and 11.7 GB with a fresh one (DIAMOND), and the selection took 8 instead of 35 min. The feature cache is now `checkm2_select/annotation/contig_features_sparse.npz`; an old `contig_features.npz` is ignored (it can be deleted) and the cached proteins and DIAMOND hits are reused.
 - **Containers with an arbitrary uid** (Galaxy, Kubernetes): torch stopped with `KeyError: getpwuid(): uid not found` because its default cache path calls `getpass.getuser()`. When the uid has no user name, COMEBin-LLMopt now sets `TORCHINDUCTOR_CACHE_DIR` to `$TMPDIR/torchinductor_uid<uid>`. A value you set is kept.
 
 ## 1.1.2 (2026-11-20)
