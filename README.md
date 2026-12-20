@@ -118,7 +118,7 @@ bp-weighted F1 of 0.70–0.73, with the same run time. Bins are fewer and larger
 ![Gold-standard genomes recovered on CAMI II human](benchmark/figures/quality_defaults.png)
 
 The CheckM2 selection needs [CheckM2](https://github.com/chklovski/CheckM2) and its database (`-D`, or
-`checkm2 database --download`) and about 10 GB of RAM. With `-S auto` (the default since 1.1.0), a run without a
+`checkm2 database --download`) and about 12 GB of RAM (mostly DIAMOND; since the sparse KO features, this does not grow much with assembly size). With `-S auto` (the default since 1.1.0), a run without a
 working CheckM2 keeps COMEBin's selection and logs a warning; `-S checkm2` stops with an error instead.
 Since 1.1.1, CheckM2 and its database are checked at the start of the run, before training: `-S auto`
 prints a clear warning on stderr when it cannot use CheckM2 (again at the end of the run), `-S checkm2` stops right away,

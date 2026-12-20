@@ -35,6 +35,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
+from scipy import sparse
 
 AA = 'ACDEFGHIKLMNPQRSTVWY'
 
@@ -194,8 +195,40 @@ def merge_final_labels(labels, n_chosen, row_lengths, min_bin_bp, quality_many, 
     return labels, merges
 
 
+def membership(index, bins):
+    """Sparse bins x rows indicator matrix; contigs without a row (no proteins) are skipped.
+
+    index: dict contig -> row. `membership(...) @ features` sums each bin's per-contig rows.
+    """
+    rows, cols = [], []
+    for i, b in enumerate(bins):
+        idx = [index[c] for c in b if c in index]
+        rows += [i] * len(idx)
+        cols += idx
+    return sparse.csr_matrix((np.ones(len(rows)), (np.asarray(rows, dtype=np.int64),
+                                                   np.asarray(cols, dtype=np.int64))),
+                             shape=(len(bins), len(index)))
+
+
+def bin_sums(member, matrix):
+    """Per-bin sums of matrix (dense or sparse) rows as a dense float64 array."""
+    out = member @ matrix
+    return (out.toarray() if sparse.issparse(out) else np.asarray(out)).astype(float, copy=False)
+
+
+def load_features(path):
+    """Read the per-contig feature cache written by Annotation._features."""
+    d = np.load(path, allow_pickle=False)
+    ko = sparse.csr_matrix((d['ko_data'], d['ko_indices'], d['ko_indptr']), shape=tuple(d['ko_shape']))
+    return d['contigs'].tolist(), d['meta'], ko, d['kos'].tolist()
+
+
 class Annotation:
-    """Per-contig CheckM2 base features from one annotation of the assembly."""
+    """Per-contig CheckM2 base features from one annotation of the assembly.
+
+    The per-contig KO counts are a sparse matrix: as a dense contigs x ~20,000 KO array they
+    took 4 bytes x 20,000 per contig (about 80 GB per million contigs).
+    """
 
     def __init__(self, contigs, cache, threads, db=None):
         from checkm2 import keggData
@@ -203,9 +236,14 @@ class Annotation:
         from checkm2.fileManager import DiamondDB
         cache = Path(cache)
         cache.mkdir(parents=True, exist_ok=True)
-        feats = cache / 'contig_features.npz'
+        feats = cache / 'contig_features_sparse.npz'
         if not feats.exists():
             faa = cache / 'proteins.faa'
+            if (cache / 'contig_features.npz').exists():
+                logging.getLogger('checkm2_select').info(
+                    'Ignoring contig_features.npz (dense cache of an older version, can be deleted); '
+                    'building contig_features_sparse.npz%s.',
+                    ' from the cached proteins and DIAMOND hits' if faa.exists() else '')
             if not faa.exists():
                 self._prodigal(contigs, cache, faa, threads)
             hits = cache / 'diamond.tsv'
@@ -221,9 +259,8 @@ class Annotation:
                 tmp.rename(hits)
             kos = list(keggData.KeggCalculator().return_default_values_from_category('KO_Genes').keys())
             self._features(faa, hits, kos, feats)
-        d = np.load(feats, allow_pickle=False)
-        self.index = {c: i for i, c in enumerate(d['contigs'].tolist())}
-        self.meta, self.ko, self.kos = d['meta'], d['ko'], d['kos'].tolist()
+        contigs, self.meta, self.ko, self.kos = load_features(feats)
+        self.index = {c: i for i, c in enumerate(contigs)}
 
     @staticmethod
     def _prodigal(contigs, cache, faa, threads):
@@ -273,13 +310,20 @@ class Annotation:
             if pid in ko_of:
                 kcount[c][ko_of[pid]] += 1
         names = sorted(meta)
-        K = np.zeros((len(names), len(kos)), dtype=np.float32)
+        rows, cols, vals = [], [], []
         for i, c in enumerate(names):
-            for j, n in kcount[c].items():
-                K[i, j] = n
+            for j, n in kcount.get(c, {}).items():
+                rows.append(i)
+                cols.append(j)
+                vals.append(n)
+        K = sparse.csr_matrix((np.asarray(vals, dtype=np.float32),
+                               (np.asarray(rows, dtype=np.int64), np.asarray(cols, dtype=np.int64))),
+                              shape=(len(names), len(kos)))
         tmp = Path(f'{out}.tmp.npz')
-        np.savez_compressed(tmp, contigs=np.array(names), meta=np.array([meta[c] for c in names]),
-                            ko=K, kos=np.array(kos))
+        # reshape: an assembly without proteins still gives a (0, 22) meta matrix
+        np.savez_compressed(tmp, contigs=np.array(names), meta=np.array([meta[c] for c in names]).reshape(-1, 22),
+                            ko_data=K.data, ko_indices=K.indices, ko_indptr=K.indptr,
+                            ko_shape=np.array(K.shape), kos=np.array(kos))
         tmp.rename(out)
 
 
@@ -296,13 +340,9 @@ class Scorer:
 
     def _vectors(self, bins):
         a, pd = self.a, self.pd
-        meta = np.zeros((len(bins), 22))
-        ko = np.zeros((len(bins), len(a.kos)))
-        for i, b in enumerate(bins):
-            idx = [a.index[c] for c in b if c in a.index]
-            if idx:
-                meta[i] = a.meta[idx].sum(0)
-                ko[i] = a.ko[idx].sum(0)
+        member = membership(a.index, bins)
+        meta = bin_sums(member, a.meta)
+        ko = bin_sums(member, a.ko)
         ko_genes = pd.DataFrame(ko, columns=a.kos)
         ko_genes['Name'] = [str(i) for i in range(len(bins))]
         feats = pd.concat([ko_genes,
